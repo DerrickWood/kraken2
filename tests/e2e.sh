@@ -300,6 +300,7 @@ paste -d '\n' <(paste - - - - < "$R1") <(paste - - - - < "$R2") | tr '\t' '\n' >
 # is byte-for-byte reproducible.
 LIB_FILES=("$REPO"/data/*.fa)
 cat "${LIB_FILES[@]}" > lib.fa
+gzip -c lib.fa > lib.fa.gz
 
 new_db_dir() {
   rm -rf "$1"; mkdir -p "$1/taxonomy"
@@ -360,6 +361,20 @@ if [ $OPENMP = 1 ]; then
 else
   skip build.deterministic_threads "built without OpenMP"
 fi
+
+gzip_library_build() {
+  # A gzipped FASTA given to --add-to-library is decompressed (and masked)
+  # into the library, so it must build the same database as the plain file.
+  new_db_dir db_gz
+  "$KBUILD" --db db_gz --add-to-library lib.fa.gz &&
+    "$KBUILD" --db db_gz --build --threads "$BT" --subblock-size $SUBBLOCK || return 1
+  cmp lib.fa db_gz/library/added/*.fna && echo "unexpected: library was not masked" && return 1
+  local f
+  for f in hash.k2d taxo.k2d; do cmp "db/$f" "db_gz/$f" || return 1; done
+  opts_same db/opts.k2d db_gz/opts.k2d || return 1
+  echo "database from lib.fa.gz identical to database from lib.fa"
+}
+check build.gzip_library gzip_library_build
 
 # Piped through cat because of the redirect bug checked just below.
 inspect_db() { "$KINSPECT" --db db | cat > inspect.txt && golden inspect.txt inspect.txt; }
@@ -694,6 +709,13 @@ else
 
   check k2.build k2_build k2db --threads "$BT"
   check k2.build.db_check "$PYTHON" "$TESTS/k2db_check.py" k2db
+  k2_gzip_library() {
+    k2_build k2db_gz --threads "$BT" -- lib.fa.gz || return 1
+    local f
+    for f in hash.k2d taxo.k2d; do cmp "k2db/$f" "k2db_gz/$f" || return 1; done
+    opts_same k2db/opts.k2d k2db_gz/opts.k2d
+  }
+  check k2.build.gzip_library k2_gzip_library
   check k2.classify.matches_kraken2 bash -c "
     '$PYTHON' '$K2' classify --db k2db --paired --output k2.out --report k2.report '$R1' '$R2' &&
     cmp paired.out k2.out && cmp paired.report k2.report"
