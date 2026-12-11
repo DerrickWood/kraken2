@@ -911,7 +911,9 @@ def add_file(args, filename, hashes):
     filehash = hashes.get(filename) or hash_file(filename)
     destination = os.path.basename(filename)
     ext = ".faa" if args.protein else ".fna"
-    base, _ = os.path.splitext(destination)
+    base, base_ext = os.path.splitext(destination)
+    if base_ext in (".gz", ".bz2", ".xz"):
+        base, _ = os.path.splitext(base)
     destination = base + "_" + filehash + ext
     if already_added:
         LOG.info(
@@ -923,19 +925,47 @@ def add_file(args, filename, hashes):
 
     LOG.info("Adding " + filename + " to library " + args.db + "\n")
     prelim_map_filename = "prelim_map_" + filehash + ".txt"
-    with open(prelim_map_filename, mode="a") as out_file:
-        with open(filename, "r") as in_file:
-            scan_fasta_file(in_file, out_file, lenient=True, sequence_to_url=filename)
+    opener = get_reader(filename)
+    if opener is open:
         shutil.copyfile(filename, destination)
+    else:
+        try:
+            with opener(filename, "rt") as in_file, open(destination, "w") as out_file:
+                shutil.copyfileobj(in_file, out_file)
+        except BaseException:
+            try:
+                os.remove(destination)
+            except FileNotFoundError:
+                pass
+            raise
+    try:
+        with open(destination) as in_file, open(prelim_map_filename, mode="a") as out_file:
+            scan_fasta_file(in_file, out_file, lenient=True, sequence_to_url=filename)
+    except BaseException:
+        try:
+            os.remove(destination)
+        except FileNotFoundError:
+            pass
+        raise
 
     if not args.no_masking:
-        mask_files(
-            [destination],
-            destination + ".masked",
-            threads=args.masker_threads,
-            protein=args.protein,
-        )
-        shutil.move(destination + ".masked", destination)
+        try:
+            mask_files(
+                [destination],
+                destination + ".masked",
+                threads=args.masker_threads,
+                protein=args.protein,
+            )
+            shutil.move(destination + ".masked", destination)
+        except BaseException:
+            try:
+                os.remove(destination + ".masked")
+            except FileNotFoundError:
+                pass
+            try:
+                os.remove(destination)
+            except FileNotFoundError:
+                pass
     LOG.info("Added " + filename + " to library " + args.db + "\n")
 
     return (filename, filehash, destination)
