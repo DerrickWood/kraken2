@@ -966,6 +966,7 @@ def add_file(args, filename, hashes):
                 os.remove(destination)
             except FileNotFoundError:
                 pass
+            raise
     LOG.info("Added " + filename + " to library " + args.db + "\n")
 
     return (filename, filehash, destination)
